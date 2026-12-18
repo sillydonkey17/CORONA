@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>随机枪械轮盘</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at top,#163038,#091118 65%);min-height:100vh;color:#eefafa;font:16px system-ui,sans-serif}
+main{max-width:480px;margin:auto;padding:24px 16px;text-align:center}
+h1{font-size:25px;letter-spacing:3px;margin:0 0 6px}
+#info,small{color:#a6bdc5;font-size:14px}
+.wheel{position:relative;width:min(100%,49vh);margin:26px auto 18px}
+canvas{display:block;width:100%;border-radius:50%;box-shadow:0 0 0 4px #526b76,0 0 0 8px #182630,0 10px 35px #0007}
+.wheel:after{content:"";position:absolute;top:-14px;left:50%;transform:translateX(-50%);border:13px solid transparent;border-top:32px solid #ffdb78;filter:drop-shadow(0 2px 3px #0009)}
+output{display:block;font-size:28px;font-weight:bold;color:#ffdb78;margin:3px 0 14px;overflow-wrap:anywhere}
+button,input,details{font:inherit;color:inherit;background:#192932;border:0;border-radius:12px;padding:12px}
+button,summary{cursor:pointer;touch-action:manipulation}
+button:disabled{opacity:.5;cursor:default}
+#spin,form button{background:#64efd0;color:#08221f;font-weight:bold}
+#spin{width:100%;font-size:19px;padding:15px}
+details{margin-top:12px;text-align:left}
+summary{padding:3px}
+form,li,label{display:flex;align-items:center;gap:8px}
+form{margin:14px 0}
+input[type=text],li button,#reset{background:#0d1921}
+input[type=text],label{flex:1;min-width:0;overflow-wrap:anywhere}
+input[type=checkbox]{width:20px;height:20px;flex:none;accent-color:#64efd0}
+ul,ol{padding:0;margin:10px 0;max-height:42vh;overflow:auto}
+li{justify-content:space-between;border-top:1px solid #32444c;padding:8px 0;overflow-wrap:anywhere}
+li button{color:#ffaca0;padding:7px 12px}
+#warning{color:#ffaca0}
+</style>
+<main>
+  <h1>随机枪械轮盘</h1>
+  <div id="info"></div>
+  <div class="wheel"><canvas width="1200" height="1200" aria-label="枪械转盘"></canvas></div>
+  <small>本次抽取</small>
+  <output id="result">等待抽取</output>
+  <button id="spin">开始抽取</button>
+  <div id="warning" role="alert"></div>
+  <details id="manage">
+    <summary>管理枪械</summary>
+    <form><input type="text" required maxlength="20" placeholder="输入枪械名称" aria-label="枪械名称"><button>添加</button></form>
+    <small>勾选参与抽取，取消勾选暂时排除。仅保存到本机。</small>
+    <ul></ul>
+    <button id="reset">恢复默认列表</button>
+  </details>
+  <details><summary>最近 20 次抽取</summary><ol></ol></details>
+</main>
+<script>
+'use strict';
+const defaults = [
+  'AKM','AKS‑74U','AK‑12','AN‑94','QBZ95‑1','M4A1','K416','CAR‑15','AUG','SG552',
+  'M7','ASh‑12','AS Val','SCAR‑H','G3','PTR‑32','腾龙','MDR','AR‑57','RM277',
+  'Vector','MP5','P90','UZI','野牛','勇士','SMG‑45','MP7','汤姆逊','SR‑3M',
+  'PKM','M249','M250','QJB201','MK47','M14','SVCH','QCQ171'
+];
+const $ = selector => document.querySelector(selector);
+const canvas = $('canvas'), ctx = canvas.getContext('2d');
+const spin = $('#spin'), result = $('#result'), manage = $('#manage');
+const key = 'alex-wheel-v1';
+const initial = () => defaults.map(name => ({name, enabled:true}));
+let items = initial(), recent = [], active = [], angle = 0;
+try {
+  const stored = localStorage.getItem(key);
+  if (stored) {
+    const data = JSON.parse(stored);
+    if (!Array.isArray(data.items) || !data.items.every(i => typeof i.name === 'string' && typeof i.enabled === 'boolean')
+        || !Array.isArray(data.recent) || !data.recent.every(s => typeof s === 'string')) throw Error('Invalid data');
+    items = data.items;
+    recent = data.recent;
+  }
+} catch {
+  $('#warning').textContent = '无法读取本机记录，已加载默认列表。';
+}
+function save() {
+  try {
+    localStorage.setItem(key, JSON.stringify({items,recent}));
+    $('#warning').textContent = '';
+  } catch {
+    $('#warning').textContent = '本机保存失败，关闭页面后更改可能丢失。';
+  }
+}
+function draw() {
+  const n = active.length, step = 2*Math.PI/(n || 1);
+  const colors = ['#166962','#205276','#524c82','#904459','#8b542c','#346448'];
+  ctx.clearRect(0,0,1200,1200);
+  ctx.save();
+  ctx.translate(600,600);
+  ctx.rotate(-Math.PI/2);
+  ctx.font = `bold ${Math.min(66,1500/(n || 1))}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  active.forEach((_,i) => {
+    ctx.beginPath();
+    ctx.moveTo(0,0);
+    ctx.arc(0,0,600,-step/2,step/2);
+    ctx.closePath();
+    ctx.fillStyle = colors[i%6];
+    ctx.fill();
+    ctx.strokeStyle = '#0e202d';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.fillStyle = 'white';
+    ctx.fillText(String(i+1),500,0,140);
+    ctx.rotate(step);
+  });
+  for (const [radius,color] of [[116,'#0f202a'],[87,'#64efd0'],[73,'#10232d'],[22,'#64efd0']]) {
+    ctx.beginPath();
+    ctx.arc(0,0,radius,0,2*Math.PI);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+function refresh() {
+  active = items.filter(i => i.enabled);
+  const n = active.length;
+  $('#info').textContent = n ? `${n} 把参与 · 每把概率 1/${n}` : '请在管理中添加或勾选枪械';
+  spin.disabled = !n;
+  result.textContent = n ? '等待抽取' : '暂无选项';
+  angle = 0;
+  canvas.style.transition = 'none';
+  canvas.style.transform = 'rotate(0deg)';
+  draw();
+}
+function list() {
+  $('ul').textContent = '';
+  items.forEach((item,i) => {
+    const row = document.createElement('li'), label = document.createElement('label');
+    const check = document.createElement('input'), remove = document.createElement('button');
+    check.type = 'checkbox';
+    check.checked = item.enabled;
+    check.onchange = () => {
+      item.enabled = check.checked;
+      refresh();
+      save();
+    };
+    remove.textContent = '删除';
+    remove.onclick = () => {
+      items.splice(i,1);
+      update();
+    };
+    label.append(check,item.name);
+    row.append(label,remove);
+    $('ul').append(row);
+  });
+  refresh();
+}
+function update() {
+  list();
+  save();
+}
+function showRecent() {
+  $('ol').textContent = recent.length ? '' : '暂无记录';
+  recent.forEach((name,i) => {
+    const row = document.createElement('li');
+    row.textContent = `${i+1}. ${name}`;
+    $('ol').append(row);
+  });
+}
+const normalize = s => s.toUpperCase().replace(/[‑‐–—]/g,'-');
+$('form').onsubmit = event => {
+  event.preventDefault();
+  const input = $('input[type=text]'), name = input.value.trim();
+  if (!name) return alert('请输入枪械名称');
+  if (items.some(i => normalize(i.name) === normalize(name))) return alert('列表中已有该枪械');
+  items.unshift({name,enabled:true});
+  input.value = '';
+  update();
+  $('ul').scrollTop = 0;
+};
+$('#reset').onclick = () => {
+  if (confirm('恢复默认的 38 把枪械？自定义列表将被替换。')) {
+    items = initial();
+    update();
+  }
+};
+function randomIndex(n) {
+  // 丢弃不足一整组的尾部数值，避免取模偏差。
+  const limit = Math.floor(2**32/n)*n;
+  const value = new Uint32Array(1);
+  do { crypto.getRandomValues(value); } while (value[0] >= limit);
+  return value[0]%n;
+}
+spin.onclick = () => {
+  const index = randomIndex(active.length);
+  spin.disabled = true;
+  manage.open = false;
+  manage.hidden = true;
+  result.textContent = '抽取中…';
+  const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 2800;
+  angle = (Math.ceil(angle/360)+5)*360 - index*360/active.length;
+  canvas.style.transition = `transform ${duration}ms cubic-bezier(.12,.65,.15,1)`;
+  canvas.style.transform = `rotate(${angle}deg)`;
+  setTimeout(() => {
+    result.textContent = active[index].name;
+    recent.unshift(active[index].name);
+    recent.length = Math.min(recent.length,20);
+    showRecent();
+    save();
+    manage.hidden = false;
+    spin.disabled = false;
+  },duration);
+};
+list();
+showRecent();
+</script>
+</html>
